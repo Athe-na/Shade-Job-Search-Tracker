@@ -107,6 +107,26 @@ body {
     font-weight: 700;
 }
 
+/* "Needs follow-up" row: clickable, turns on the follow-up filter */
+button.follow-up-row {
+    width: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+button.follow-up-row:hover span,
+button.follow-up-row:focus-visible span {
+    text-decoration: underline;
+}
+
+.follow-up-row.has-follow-ups strong {
+    color: #b4472a;
+}
+
 /* Keyboard Shortcuts */
 .shortcut-row {
     display: flex;
@@ -557,6 +577,22 @@ button:focus-visible {
 .job p {
     font-size: 11px;
     margin: 0;
+}
+
+/* Follow-up reminders */
+.job.needs-follow-up {
+    border-style: dashed;
+}
+
+.follow-up-badge {
+    display: inline-block;
+    margin-top: 8px;
+    padding: 2px 8px;
+    border-radius: 20px;
+    background-color: #ffffffcc;
+    color: #b4472a;
+    font-size: 10px;
+    font-weight: 700;
 }
 
 /* Job Status Colors */

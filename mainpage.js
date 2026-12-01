@@ -11,10 +11,12 @@ class Application {
      * @param {Date} dateApplied - The date applied. Pass a date object.
      * @param {string} appliedVia 
      * @param {int} status - The status of the application. Ranges from 0 to 5. 0: Applied. 1: Under Review. 2: QA. 3: Interview. 4: Declined. 5: Accepted.
-     * 
+     * @param {string} notes
+     * @param {Date|null} followUpDate - Optional date the user plans to follow up.
+     * @param {Date|null} lastUpdated - When the status last changed. Defaults to now.
      */
     
-    constructor(positionTitle, company, location, applicationLink, dateApplied, appliedVia, status, notes = "") {
+    constructor(positionTitle, company, location, applicationLink, dateApplied, appliedVia, status, notes = "", followUpDate = null, lastUpdated = new Date()) {
         this.positionTitle = positionTitle;
         this.company = company;
         this.location = location;
@@ -23,6 +25,8 @@ class Application {
         this.appliedVia = appliedVia;
         this.status = status;
         this.notes = notes;
+        this.followUpDate = followUpDate;
+        this.lastUpdated = lastUpdated;
 
         return this;
     }
@@ -124,6 +128,63 @@ function countReachedInterview(inputApplications) {
     return inputApplications.filter((application) => application.status == 3 || application.status == 5).length;
 }
 
+// --- FOLLOW-UP REMINDERS ---
+
+/**
+ * Number of days without a status change before an open application is flagged as gone quiet.
+ */
+var STALE_AFTER_DAYS = 14;
+
+var MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function startOfToday() {
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return today;
+}
+
+function isValidDate(date) {
+    return date instanceof Date && !isNaN(date);
+}
+
+/**
+ * Days since the application's status last changed (falls back to the date applied).
+ */
+function daysSinceLastUpdate(application) {
+    var since = isValidDate(application.lastUpdated) ? application.lastUpdated : application.dateApplied;
+    if (!isValidDate(since)) {
+        return 0;
+    }
+    return Math.floor((Date.now() - since.getTime()) / MS_PER_DAY);
+}
+
+/**
+ * Returns why an application needs a follow-up, or null if it doesn't.
+ * Only open applications (Applied, Under Review, QA, Interview) can need a follow-up.
+ * - "due": the user's follow-up date is today or in the past.
+ * - "stale": no follow-up date is set and the status hasn't changed in STALE_AFTER_DAYS days.
+ * @param {Application} application
+ * @returns {"due"|"stale"|null}
+ */
+function followUpReason(application) {
+    var status = Number(application.status);
+    if (status > 3) {
+        return null;
+    }
+    if (isValidDate(application.followUpDate)) {
+        return application.followUpDate.getTime() <= startOfToday().getTime() ? "due" : null;
+    }
+    return daysSinceLastUpdate(application) >= STALE_AFTER_DAYS ? "stale" : null;
+}
+
+function needsFollowUp(application) {
+    return followUpReason(application) !== null;
+}
+
+function filterApplicationsNeedingFollowUp(inputApplications) {
+    return inputApplications.filter(needsFollowUp);
+}
+
 function filterApplicationsByStatusMatch(inputApplications, status) {
     return inputApplications.filter((application) => application.status == status);
 }
@@ -197,6 +258,7 @@ function setUpSearchBar() {
 }
 
 // null means "All". Values match the form's status radios (4 = Declined, 5 = Accepted).
+// "followup" shows only applications that need a follow-up.
 var statusFilter = null;
 
 var STATUS_FILTER_VALUES = {
@@ -206,10 +268,14 @@ var STATUS_FILTER_VALUES = {
     qa: 2,
     interview: 3,
     declined: 4,
-    accepted: 5
+    accepted: 5,
+    followup: "followup"
 };
 
 function applicationMatchesStatusFilter(application) {
+    if (statusFilter === "followup") {
+        return needsFollowUp(application);
+    }
     return statusFilter === null || Number(application.status) === statusFilter;
 }
 
@@ -221,6 +287,14 @@ function selectStatusFilter(button) {
     });
     statusFilter = STATUS_FILTER_VALUES[button.dataset.status] ?? null;
     displayApplicationsOnCalendar();
+}
+
+/**
+ * Turns on the "Needs follow-up" filter (or back to "All" if it's already on).
+ */
+window.toggleFollowUpFilter = function() {
+    var target = statusFilter === "followup" ? "all" : "followup";
+    selectStatusFilter(document.querySelector('#filters button[data-status="' + target + '"]'));
 }
 
 function setUpStatusFilters() {
@@ -253,11 +327,16 @@ function refreshYourSearchSummary() {
     var totalApplicationsField = document.querySelector("#total-applications");
     var reachedInterviewField = document.querySelector("#total-interviews");
     var declinedField = document.querySelector("#total-declined");
+    var followUpField = document.querySelector("#total-follow-up");
 
     // Fill in info
     totalApplicationsField.innerHTML = applications.length;
     reachedInterviewField.innerHTML = countReachedInterview(applications);
     declinedField.innerHTML = filterApplicationsByStatusMatch(applications, 4).length;
+
+    var followUpCount = filterApplicationsNeedingFollowUp(applications).length;
+    followUpField.textContent = followUpCount;
+    followUpField.closest(".stat-row").classList.toggle("has-follow-ups", followUpCount > 0);
 }
 
 
@@ -441,6 +520,7 @@ var editingApplicationIndex = null;
  */
 function readApplicationForm() {
     var checkedStatus = document.querySelector('#application-form input[name="status"]:checked');
+    var followUpValue = document.getElementsByName("followUpDate")[0].value;
 
     return new Application(
         document.getElementsByName("positionTitle")[0].value,
@@ -450,7 +530,8 @@ function readApplicationForm() {
         new Date(document.getElementsByName("dateApplied")[0].value + "T00:00"),
         document.getElementsByName("appliedVia")[0].value,
         checkedStatus ? parseInt(checkedStatus.value) : 0,
-        document.getElementById("application-notes").value
+        document.getElementById("application-notes").value,
+        followUpValue ? new Date(followUpValue + "T00:00") : null
     );
 }
 
@@ -464,6 +545,8 @@ function fillApplicationForm(application) {
     document.getElementsByName("location")[0].value = application.location || "";
     document.getElementsByName("applicationLink")[0].value = application.applicationLink || "";
     document.getElementsByName("dateApplied")[0].value = isNaN(application.dateApplied) ? "" : toLocalDateString(application.dateApplied);
+    document.getElementsByName("followUpDate")[0].value = isValidDate(application.followUpDate) ? toLocalDateString(application.followUpDate) : "";
+    document.getElementById("application-notes").value = application.notes || "";
     
     const appliedViaSelect = document.getElementById("applied-via");
     const savedSource = application.appliedVia || "";
@@ -500,6 +583,11 @@ window.saveCurrentApplication = function() {
     if (editingApplicationIndex === null) {
         applications.push(application);
     } else {
+        // Keep the old "last updated" time unless the status changed.
+        var previous = applications[editingApplicationIndex];
+        if (Number(previous.status) === Number(application.status) && isValidDate(previous.lastUpdated)) {
+            application.lastUpdated = previous.lastUpdated;
+        }
         applications[editingApplicationIndex] = application;
     }
     displayApplicationsOnCalendar();
@@ -664,6 +752,9 @@ function getDataFromLocalStorage() {
 
         applications.forEach((application) => {
             application.dateApplied = new Date(application.dateApplied);
+            application.followUpDate = application.followUpDate ? new Date(application.followUpDate) : null;
+            // Older saves have no lastUpdated; treat the date applied as the last change.
+            application.lastUpdated = application.lastUpdated ? new Date(application.lastUpdated) : new Date(application.dateApplied);
         });
 
         console.log("Retrieved applications from localStorage.");
@@ -797,6 +888,11 @@ function createTestData() {
             5
         )
     ];
+
+    // Test data has never changed status, so its last update is the date applied.
+    applications.forEach((application) => {
+        application.lastUpdated = new Date(application.dateApplied);
+    });
 }
 
 // --- CALENDAR (YEAR VIEW) ---
@@ -905,6 +1001,26 @@ function displayApplicationsOnCalendar() {
 
         jobCard.append(titleElement, companyElement);
 
+        // Flag applications that need a follow-up.
+        var reason = followUpReason(application);
+        var followUpLabel = "";
+        if (reason) {
+            jobCard.classList.add("needs-follow-up");
+
+            var badgeElement = document.createElement("span");
+            badgeElement.classList.add("follow-up-badge");
+            if (reason === "due") {
+                badgeElement.textContent = "Follow up";
+                followUpLabel = ", follow-up due";
+            } else {
+                var quietDays = daysSinceLastUpdate(application);
+                badgeElement.textContent = "Quiet " + quietDays + "d";
+                followUpLabel = ", no update in " + quietDays + " days";
+            }
+            badgeElement.setAttribute("aria-hidden", "true");
+            jobCard.appendChild(badgeElement);
+        }
+
         // Clicking a card opens that application's details.
         jobCard.tabIndex = 0;
         jobCard.setAttribute("role", "button");
@@ -912,7 +1028,7 @@ function displayApplicationsOnCalendar() {
         jobCard.setAttribute(
             "aria-label",
             "View " + application.positionTitle +
-            " at " + application.company
+            " at " + application.company + followUpLabel
         );
 
         jobCard.addEventListener("click", () => {
@@ -1300,6 +1416,7 @@ window.addEventListener("storage", function(event) {
 
         // Refresh the calendar
         displayApplicationsOnCalendar();
+        refreshYourSearchSummary();
 
         console.log("Shade applications synced across tabs.");
     }
