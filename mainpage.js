@@ -1010,12 +1010,13 @@ function displayApplicationsOnCalendar() {
             var badgeElement = document.createElement("span");
             badgeElement.classList.add("follow-up-badge");
             if (reason === "due") {
-                badgeElement.textContent = "Follow up";
+                badgeElement.textContent = "Follow-up due";
                 followUpLabel = ", follow-up due";
             } else {
                 var quietDays = daysSinceLastUpdate(application);
-                badgeElement.textContent = "Quiet " + quietDays + "d";
-                followUpLabel = ", no update in " + quietDays + " days";
+                var dayWord = quietDays === 1 ? " day" : " days";
+                badgeElement.textContent = "No response in " + quietDays + dayWord;
+                followUpLabel = ", no response in " + quietDays + dayWord;
             }
             badgeElement.setAttribute("aria-hidden", "true");
             jobCard.appendChild(badgeElement);
